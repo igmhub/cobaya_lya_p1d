@@ -1,5 +1,6 @@
 from cobaya.likelihood import Likelihood
 import numpy as np
+from scipy.interpolate import PchipInterpolator
 
 
 def fit_polynomial(xmin, xmax, x, y, deg=2):
@@ -35,6 +36,46 @@ def fit_polynomial(xmin, xmax, x, y, deg=2):
 
     # Return the fitted polynomial as a callable object
     return np.poly1d(poly)
+
+
+def Pk_at_z(Pk_z, Pk_P, z):
+    """
+    Return P(k) at redshift z from a P(k, z) grid.
+
+    Theory codes lay out the redshift axis differently: CAMB returns only the
+    requested redshifts, while CLASS returns its full internal sampling from
+    z = 0 up to above the requested maximum, in decreasing order. This picks
+    the row at z, interpolating log P in z if z is not
+    a grid point. PCHIP is used: it is shape-preserving, so it does not
+    overshoot or introduce wiggles between grid points.
+
+    Parameters
+    ----------
+    Pk_z : array_like
+        Redshifts of the grid, shape (nz,), in any order.
+    Pk_P : array_like
+        Power spectrum, shape (nz, nk).
+    z : float
+        Redshift at which P(k) is wanted.
+
+    Returns
+    -------
+    numpy.ndarray
+        P(k) at z, shape (nk,).
+    """
+    Pk_z = np.atleast_1d(Pk_z)
+    Pk_P = np.atleast_2d(Pk_P)
+    match = np.flatnonzero(np.isclose(Pk_z, z, rtol=0, atol=1e-8))
+    if match.size:
+        return Pk_P[match[0]]
+    if Pk_z.size < 2 or not (Pk_z.min() < z < Pk_z.max()):
+        raise ValueError(
+            f"z = {z} is not covered by the P(k, z) grid "
+            f"(z in [{Pk_z.min()}, {Pk_z.max()}])"
+        )
+    order = np.argsort(Pk_z)
+    interp = PchipInterpolator(Pk_z[order], np.log(Pk_P[order]), axis=0)
+    return np.exp(interp(z))
 
 
 class Cobaya_lya_p1d(Likelihood):
@@ -153,6 +194,7 @@ class Cobaya_lya_p1d(Likelihood):
             var_pair=self.options_get_Pk_grid["vars_pairs"],
             nonlinear=self.options_get_Pk_grid["nonlinear"],
         )
+        Pk_zstar = Pk_at_z(Pk_z, Pk_P, self.zstar)
 
         # Ensure requested k range is covered by the theory prediction
         if k_Mpc[-1] > Pk_k[-1]:
@@ -161,7 +203,7 @@ class Cobaya_lya_p1d(Likelihood):
             )
 
         # Interpolate the power spectrum in log–log space
-        P_Mpc = np.exp(np.interp(np.log(k_Mpc), np.log(Pk_k), np.log(Pk_P[0])))
+        P_Mpc = np.exp(np.interp(np.log(k_Mpc), np.log(Pk_k), np.log(Pk_zstar)))
 
         # Convert power spectrum to velocity units
         P_kms = P_Mpc * dvdX**3
