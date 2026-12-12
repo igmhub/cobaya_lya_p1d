@@ -1,6 +1,6 @@
 from cobaya.likelihood import Likelihood
 import numpy as np
-from scipy.interpolate import CubicSpline
+from scipy.interpolate import PchipInterpolator
 
 
 def fit_polynomial(xmin, xmax, x, y, deg=2):
@@ -45,8 +45,9 @@ def Pk_at_z(Pk_z, Pk_P, z):
     Theory codes lay out the redshift axis differently: CAMB returns only the
     requested redshifts, while CLASS returns its full internal sampling from
     z = 0 up to above the requested maximum, in decreasing order. This picks
-    the row at z, interpolating log P with a cubic spline in z if z is not
-    a grid point.
+    the row at z, interpolating log P in z if z is not
+    a grid point. PCHIP is used: it is shape-preserving, so it does not
+    overshoot or introduce wiggles between grid points.
 
     Parameters
     ----------
@@ -73,8 +74,8 @@ def Pk_at_z(Pk_z, Pk_P, z):
             f"(z in [{Pk_z.min()}, {Pk_z.max()}])"
         )
     order = np.argsort(Pk_z)
-    spline = CubicSpline(Pk_z[order], np.log(Pk_P[order]), axis=0)
-    return np.exp(spline(z))
+    interp = PchipInterpolator(Pk_z[order], np.log(Pk_P[order]), axis=0)
+    return np.exp(interp(z))
 
 
 class Cobaya_lya_p1d(Likelihood):
